@@ -1,0 +1,1571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Pioneer OEL Real-Time Music Visualizer</title>
+  <style>
+    :root {
+      --oel-color: #00e5ff;
+      --oel-dim: rgba(0, 229, 255, 0.16);
+      --oel-glow: rgba(0, 229, 255, 0.55);
+      --bg: #000000;
+      --bezel: #0b0d10;
+      --bezel-border: #1e242c;
+      --text-muted: #7c8b99;
+      --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #e6edf3;
+      font-family: var(--font-sans);
+      overflow-x: hidden;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100dvh;
+      padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    }
+
+    .deck {
+      width: 100%;
+      max-width: 1080px;
+      background: linear-gradient(180deg, #14181f 0%, #090b0e 45%, #050608 100%);
+      border: 1px solid #232a34;
+      border-radius: 20px;
+      padding: 14px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .deck.is-fullscreen {
+      max-width: 100%;
+      height: 100dvh;
+      border-radius: 0;
+      border: none;
+      padding: 8px;
+      background: #000000;
+    }
+
+    .deck-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 4px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      font-size: 13px;
+      color: var(--oel-color);
+      text-shadow: 0 0 10px var(--oel-glow);
+    }
+
+    .model-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: var(--text-muted);
+      border: 1px solid #252c36;
+      border-radius: 4px;
+      padding: 2px 6px;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .beat-led {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #1b222a;
+      transition: background 60ms linear, box-shadow 60ms linear, transform 60ms linear;
+    }
+
+    .beat-led.pulse {
+      background: var(--oel-color);
+      box-shadow: 0 0 12px var(--oel-color), 0 0 22px var(--oel-glow);
+      transform: scale(1.25);
+    }
+
+    /* Main OLED Viewport */
+    .screen-bezel {
+      position: relative;
+      width: 100%;
+      background: #000000;
+      border: 2px solid #181d24;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: inset 0 0 30px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.04);
+      aspect-ratio: 3.1 / 1;
+      min-height: 170px;
+      max-height: 62dvh;
+    }
+
+    .deck.is-fullscreen .screen-bezel {
+      flex: 1;
+      aspect-ratio: auto;
+      max-height: none;
+      border-radius: 6px;
+    }
+
+    @media (max-width: 640px) {
+      .screen-bezel {
+        aspect-ratio: 16 / 9;
+        min-height: 200px;
+      }
+    }
+
+    #oelCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+    }
+
+    .screen-overlay-hud {
+      position: absolute;
+      top: 8px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--oel-color);
+      text-shadow: 0 0 8px var(--oel-glow);
+      opacity: 0.88;
+    }
+
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(0, 0, 0, 0.55);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+
+    /* Glass reflection sheen */
+    .screen-bezel::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 36%);
+    }
+
+    /* Controls */
+    .controls-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: center;
+    }
+
+    @media (max-width: 760px) {
+      .controls-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    button, .file-label {
+      appearance: none;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #c9d4e0;
+      background: #141920;
+      border: 1px solid #262e39;
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      transition: all 120ms ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+    }
+
+    button:hover, .file-label:hover {
+      border-color: #3d4a5c;
+      color: #ffffff;
+    }
+
+    button:active, .file-label:active {
+      transform: translateY(1px);
+    }
+
+    button.active {
+      color: #000000;
+      background: var(--oel-color);
+      border-color: var(--oel-color);
+      box-shadow: 0 0 14px var(--oel-glow);
+      font-weight: 700;
+    }
+
+    button.outline-active {
+      color: var(--oel-color);
+      border-color: var(--oel-color);
+      background: var(--oel-dim);
+    }
+
+    #audioFileInput {
+      display: none;
+    }
+
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .swatch {
+      width: 24px;
+      height: 24px;
+      min-height: 24px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid #2a333f;
+    }
+
+    .swatch.active {
+      border-color: #ffffff;
+      transform: scale(1.14);
+      box-shadow: 0 0 12px var(--oel-glow);
+    }
+
+    .sub-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      background: #0d1015;
+      border: 1px solid #1d232c;
+      border-radius: 10px;
+    }
+
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+    }
+
+    input[type="range"] {
+      accent-color: var(--oel-color);
+      width: 110px;
+      cursor: pointer;
+    }
+
+    .seek-bar {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .seek-bar.visible {
+      display: flex;
+    }
+
+    .seek-bar input[type="range"] {
+      flex: 1;
+      width: auto;
+    }
+
+    .time-readout {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--oel-color);
+      min-width: 78px;
+      text-align: right;
+    }
+
+    .toast {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #f8b4b4;
+      background: rgba(120, 20, 20, 0.28);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      border-radius: 8px;
+      padding: 7px 10px;
+      display: none;
+    }
+
+    .toast.visible {
+      display: block;
+    }
+
+    .deck.is-fullscreen .hide-in-fs {
+      display: none;
+    }
+
+    .hint-line {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      padding: 0 6px;
+    }
+  </style>
+</head>
+<body>
+  <main class="deck" id="deck">
+    <div class="deck-top">
+      <div class="brand">
+        <span class="brand-mark">OEL·DSP</span>
+        <span class="model-tag">S24 ULTRA EDITION</span>
+      </div>
+      <div class="status-strip">
+        <span id="statusText">IDLE — TAP DEMO, MIC, OR FILE</span>
+        <span id="bpmReadout">-- BPM</span>
+        <span class="beat-led" id="beatLed" title="Beat detection indicator"></span>
+      </div>
+    </div>
+
+    <div class="screen-bezel" id="screenBezel">
+      <canvas id="oelCanvas"></canvas>
+      <div class="screen-overlay-hud">
+        <div class="hud-group">
+          <span id="hudSrc">SRC: STANDBY</span>
+          <span id="hudMode">MODE: SPECTRUM</span>
+        </div>
+        <div class="hud-group">
+          <span id="hudTrack">READY</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <!-- Primary Source & Mode Controls -->
+    <div class="controls-row">
+      <div class="btn-group" role="group" aria-label="Audio Source">
+        <button id="btnDemo" type="button">Demo Beat</button>
+        <button id="btnMic" type="button">Live Mic</button>
+        <label class="file-label" for="audioFileInput" id="fileLabel">Load Audio</label>
+        <input id="audioFileInput" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.aac" />
+        <button id="btnPlayPause" type="button" style="display:none;">Pause</button>
+        <button id="btnStop" type="button">Stop</button>
+      </div>
+
+      <div class="swatches" role="group" aria-label="Phosphor Color">
+        <button class="swatch active" type="button" data-theme="cyan" style="background:#00e5ff;" title="Cyan OEL"></button>
+        <button class="swatch" type="button" data-theme="amber" style="background:#ffb300;" title="Amber Dash"></button>
+        <button class="swatch" type="button" data-theme="green" style="background:#00ff88;" title="Green VFD"></button>
+        <button class="swatch" type="button" data-theme="white" style="background:#e8f4ff;" title="Ice White"></button>
+      </div>
+    </div>
+
+    <!-- Visualizer Mode Selector & Fine Tuning -->
+    <div class="sub-controls">
+      <div class="btn-group" role="group" aria-label="Display Mode">
+        <button type="button" class="mode-btn active" data-mode="spectrum">Spectrum</button>
+        <button type="button" class="mode-btn" data-mode="dolphins">Dolphins</button>
+        <button type="button" class="mode-btn" data-mode="city">City Drive</button>
+        <button type="button" class="mode-btn" data-mode="scope">Scope</button>
+      </div>
+
+      <div class="btn-group">
+        <label class="slider-wrap" for="gainSlider">
+          <span>GAIN</span>
+          <input id="gainSlider" type="range" min="0.5" max="3.0" step="0.05" value="1.35" />
+        </label>
+        <button id="btnDotGrid" type="button" class="outline-active">Dot Grid</button>
+        <button id="btnFullscreen" type="button">Full</button>
+      </div>
+    </div>
+
+    <!-- Local File Scrubber -->
+    <div class="sub-controls seek-bar" id="seekBar">
+      <span class="slider-wrap" style="color:var(--oel-color);">SEEK</span>
+      <input id="seekSlider" type="range" min="0" max="100" step="0.1" value="0" />
+      <span class="time-readout" id="timeReadout">0:00 / 0:00</span>
+    </div>
+
+    <div class="hint-line hide-in-fs">
+      Rotate your S24 Ultra to landscape &amp; tap <strong>Full</strong> for a pure-black AMOLED dash view. Uses real FFT &amp; kick-onset beat detection.
+    </div>
+  </main>
+
+  <audio id="audioEl" preload="auto" playsinline></audio>
+
+  <script>
+    (() => {
+      // ===== Theme Definitions =====
+      const THEMES = {
+        cyan:  { main: '#00e5ff', dim: 'rgba(0, 229, 255, 0.16)', glow: 'rgba(0, 229, 255, 0.55)', rgb: [0, 229, 255] },
+        amber: { main: '#ffb300', dim: 'rgba(255, 179, 0, 0.16)', glow: 'rgba(255, 179, 0, 0.55)', rgb: [255, 179, 0] },
+        green: { main: '#00ff88', dim: 'rgba(0, 255, 136, 0.16)', glow: 'rgba(0, 255, 136, 0.55)', rgb: [0, 255, 136] },
+        white: { main: '#e8f4ff', dim: 'rgba(232, 244, 255, 0.16)', glow: 'rgba(232, 244, 255, 0.55)', rgb: [232, 244, 255] }
+      };
+
+      // ===== DOM Refs =====
+      const deck = document.getElementById('deck');
+      const screenBezel = document.getElementById('screenBezel');
+      const canvas = document.getElementById('oelCanvas');
+      const ctx = canvas.getContext('2d');
+
+      const btnDemo = document.getElementById('btnDemo');
+      const btnMic = document.getElementById('btnMic');
+      const audioFileInput = document.getElementById('audioFileInput');
+      const btnPlayPause = document.getElementById('btnPlayPause');
+      const btnStop = document.getElementById('btnStop');
+      const btnDotGrid = document.getElementById('btnDotGrid');
+      const btnFullscreen = document.getElementById('btnFullscreen');
+      const gainSlider = document.getElementById('gainSlider');
+      const seekBar = document.getElementById('seekBar');
+      const seekSlider = document.getElementById('seekSlider');
+      const timeReadout = document.getElementById('timeReadout');
+      const audioEl = document.getElementById('audioEl');
+
+      const statusText = document.getElementById('statusText');
+      const bpmReadout = document.getElementById('bpmReadout');
+      const beatLed = document.getElementById('beatLed');
+      const hudSrc = document.getElementById('hudSrc');
+      const hudMode = document.getElementById('hudMode');
+      const hudTrack = document.getElementById('hudTrack');
+      const toast = document.getElementById('toast');
+
+      // ===== State =====
+      let currentThemeKey = 'cyan';
+      let currentMode = 'spectrum';
+      let dotGridEnabled = true;
+      let gain = parseFloat(gainSlider.value);
+      let activeSource = 'none'; // 'none' | 'demo' | 'mic' | 'file'
+      let isDemoPlaying = false;
+      let fileUrl = null;
+      let isSeeking = false;
+      let fileNameClean = 'AUDIO TRACK';
+      let useBufferFallback = false;
+      let audioBuffer = null;
+      let bufferSourceNode = null;
+      let bufferStartTime = 0;
+      let bufferOffset = 0;
+      let bufferIsPlaying = false;
+
+      // Audio graph
+      let audioCtx = null;
+      let analyser = null;
+      let freqData = null;
+      let timeData = null;
+      let micStream = null;
+      let micSourceNode = null;
+      let fileSourceNode = null;
+      let demoTimer = null;
+      let demoStep = 0;
+
+      // DSP State
+      const NUM_BANDS = 28;
+      const smoothBands = new Float32Array(NUM_BANDS);
+      const peakBands = new Float32Array(NUM_BANDS);
+      const peakHoldTimers = new Float32Array(NUM_BANDS);
+
+      let prevBassEnergy = 0;
+      let bassEnvelope = 0;
+      let midEnvelope = 0;
+      let highEnvelope = 0;
+      let beatFlash = 0;
+      let lastBeatTime = 0;
+      const beatIntervals = [];
+      let estimatedBpm = 0;
+
+      // Offscreen retro OEL framebuffer
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = 256;
+      offCanvas.height = 64;
+      const octx = offCanvas.getContext('2d');
+
+      // Dolphin simulation state
+      const dolphins = [
+        { active: false, t: 0, dur: 0.95, xStart: 42, height: 34, size: 1.0, dir: 1 },
+        { active: false, t: 0, dur: 1.1, xStart: 145, height: 28, size: 0.85, dir: -1 },
+        { active: false, t: 0, dur: 0.85, xStart: 95, height: 38, size: 1.1, dir: 1 }
+      ];
+      const droplets = [];
+      let wavePhase = 0;
+
+      // City Drive state
+      let roadScroll = 0;
+      const cityBars = new Float32Array(32);
+
+      // ===== Helpers =====
+      function showToast(msg) {
+        if (!msg) {
+          toast.classList.remove('visible');
+          toast.textContent = '';
+          return;
+        }
+        toast.textContent = msg;
+        toast.classList.add('visible');
+      }
+
+      function formatTime(sec) {
+        if (!isFinite(sec) || sec < 0) return '0:00';
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      }
+
+      function setTheme(key) {
+        currentThemeKey = key;
+        const t = THEMES[key];
+        document.documentElement.style.setProperty('--oel-color', t.main);
+        document.documentElement.style.setProperty('--oel-dim', t.dim);
+        document.documentElement.style.setProperty('--oel-glow', t.glow);
+        document.querySelectorAll('.swatch').forEach(el => {
+          el.classList.toggle('active', el.dataset.theme === key);
+        });
+      }
+
+      function updateSourceButtons() {
+        btnDemo.classList.toggle('active', activeSource === 'demo');
+        btnMic.classList.toggle('active', activeSource === 'mic');
+        document.getElementById('fileLabel').classList.toggle('active', activeSource === 'file');
+        btnPlayPause.style.display = activeSource === 'file' ? 'inline-flex' : 'none';
+        seekBar.classList.toggle('visible', activeSource === 'file');
+      }
+
+      function resizeCanvas() {
+        const rect = screenBezel.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        // Adjust internal retro grid aspect dynamically
+        const aspect = rect.width / Math.max(1, rect.height);
+        offCanvas.height = 64;
+        offCanvas.width = Math.max(160, Math.min(320, Math.round(64 * aspect)));
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // ===== Audio Setup =====
+      function ensureAudioContext() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) {
+            showToast('Web Audio API is not supported in this browser.');
+            return null;
+          }
+          audioCtx = new AC();
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 2048;
+          analyser.smoothingTimeConstant = 0.0; // We do our own attack/decay smoothing
+          analyser.minDecibels = -95;
+          analyser.maxDecibels = -18;
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+          timeData = new Uint8Array(analyser.fftSize);
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      function stopAllAudio() {
+        if (demoTimer) {
+          clearInterval(demoTimer);
+          demoTimer = null;
+        }
+        isDemoPlaying = false;
+
+        if (micSourceNode) {
+          try { micSourceNode.disconnect(); } catch (e) {}
+          micSourceNode = null;
+        }
+        if (micStream) {
+          micStream.getTracks().forEach(t => t.stop());
+          micStream = null;
+        }
+        if (!audioEl.paused) {
+          audioEl.pause();
+        }
+        stopBufferPlayback(true);
+        useBufferFallback = false;
+        audioBuffer = null;
+        btnPlayPause.classList.remove('active');
+        activeSource = 'none';
+        statusText.textContent = 'IDLE — TAP DEMO, MIC, OR FILE';
+        hudSrc.textContent = 'SRC: STANDBY';
+        hudTrack.textContent = 'READY';
+        bpmReadout.textContent = '-- BPM';
+        beatIntervals.length = 0;
+        estimatedBpm = 0;
+        updateSourceButtons();
+        showToast('');
+      }
+
+      // ===== Built-in Real Web Audio Synth Groove (124 BPM) =====
+      function startDemoSynth() {
+        showToast('');
+        stopAllAudio();
+        const ac = ensureAudioContext();
+        if (!ac) return;
+
+        // Route demo synth directly into analyser AND speakers
+        const master = ac.createGain();
+        master.gain.value = 0.48;
+        master.connect(analyser);
+        analyser.connect(ac.destination);
+
+        activeSource = 'demo';
+        isDemoPlaying = true;
+        demoStep = 0;
+        statusText.textContent = 'PLAYING SYNTH DEMO (LIVE FFT)';
+        hudSrc.textContent = 'SRC: SYNTH DEMO';
+        hudTrack.textContent = 'NIGHT DRIVE 124';
+        updateSourceButtons();
+
+        const bassNotes = [55, 55, 55, 65.41, 49, 49, 55, 73.42]; // A1, C2, G1, D2
+        const arpNotes = [220, 261.63, 329.63, 392, 329.63, 261.63, 440, 392];
+
+        const playKick = (time) => {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(145, time);
+          osc.frequency.exponentialRampToValueAtTime(38, time + 0.14);
+          g.gain.setValueAtTime(1.0, time);
+          g.gain.exponentialRampToValueAtTime(0.001, time + 0.28);
+          osc.connect(g);
+          g.connect(master);
+          osc.start(time);
+          osc.stop(time + 0.3);
+        };
+
+        const playSnare = (time) => {
+          const bufLen = Math.floor(ac.sampleRate * 0.12);
+          const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+          const src = ac.createBufferSource();
+          src.buffer = buf;
+          const filter = ac.createBiquadFilter();
+          filter.type = 'highpass';
+          filter.frequency.value = 1100;
+          const g = ac.createGain();
+          g.gain.setValueAtTime(0.45, time);
+          g.gain.exponentialRampToValueAtTime(0.01, time + 0.12);
+          src.connect(filter);
+          filter.connect(g);
+          g.connect(master);
+          src.start(time);
+        };
+
+        const playHat = (time) => {
+          const bufLen = Math.floor(ac.sampleRate * 0.045);
+          const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 2);
+          const src = ac.createBufferSource();
+          src.buffer = buf;
+          const hp = ac.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 6500;
+          const g = ac.createGain();
+          g.gain.value = 0.22;
+          src.connect(hp);
+          hp.connect(g);
+          g.connect(master);
+          src.start(time);
+        };
+
+        const playBass = (time, freq) => {
+          const osc = ac.createOscillator();
+          const f = ac.createBiquadFilter();
+          const g = ac.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, time);
+          f.type = 'lowpass';
+          f.frequency.setValueAtTime(520, time);
+          f.frequency.exponentialRampToValueAtTime(140, time + 0.16);
+          g.gain.setValueAtTime(0.32, time);
+          g.gain.exponentialRampToValueAtTime(0.001, time + 0.2);
+          osc.connect(f);
+          f.connect(g);
+          g.connect(master);
+          osc.start(time);
+          osc.stop(time + 0.22);
+        };
+
+        const playArp = (time, freq) => {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(freq, time);
+          g.gain.setValueAtTime(0.08, time);
+          g.gain.exponentialRampToValueAtTime(0.001, time + 0.13);
+          const lp = ac.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 2400;
+          osc.connect(lp);
+          lp.connect(g);
+          g.connect(master);
+          osc.start(time);
+          osc.stop(time + 0.14);
+        };
+
+        const stepMs = (60 / 124 / 2) * 1000; // 8th notes at 124 BPM
+        const tick = () => {
+          if (!isDemoPlaying || !audioCtx) return;
+          const now = ac.currentTime;
+          const s = demoStep % 16;
+          if (s % 2 === 0) playKick(now);
+          if (s % 4 === 2) playSnare(now);
+          if (s % 2 === 1) playHat(now);
+          playBass(now, bassNotes[Math.floor(s / 2) % bassNotes.length]);
+          if (s % 1 === 0) playArp(now, arpNotes[s % arpNotes.length]);
+          demoStep++;
+        };
+        tick();
+        demoTimer = setInterval(tick, stepMs);
+      }
+
+      // ===== Live Microphone Input =====
+      async function startMic() {
+        showToast('');
+        stopAllAudio();
+        const ac = ensureAudioContext();
+        if (!ac) return;
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Microphone capture is not available in this browser context. Try Demo Beat or Load Audio.');
+          return;
+        }
+
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            }
+          });
+          // Do NOT connect mic to speakers (prevents feedback loop!)
+          try { analyser.disconnect(ac.destination); } catch (e) {}
+          micSourceNode = ac.createMediaStreamSource(micStream);
+          micSourceNode.connect(analyser);
+
+          activeSource = 'mic';
+          statusText.textContent = 'LISTENING VIA MICROPHONE';
+          hudSrc.textContent = 'SRC: LIVE MIC';
+          hudTrack.textContent = 'RAW INPUT';
+          updateSourceButtons();
+        } catch (err) {
+          showToast('Mic permission denied or unavailable. Use Demo Beat or Load Audio instead.');
+        }
+      }
+
+      // ===== Buffer Playback Fallback (for WebViews/blob restrictions) =====
+      function stopBufferPlayback(resetOffset) {
+        if (bufferSourceNode) {
+          try {
+            bufferSourceNode.onended = null;
+            bufferSourceNode.stop();
+            bufferSourceNode.disconnect();
+          } catch (e) {}
+          bufferSourceNode = null;
+        }
+        if (bufferIsPlaying && audioCtx && !resetOffset) {
+          bufferOffset = Math.min(
+            audioBuffer ? audioBuffer.duration : 0,
+            bufferOffset + Math.max(0, audioCtx.currentTime - bufferStartTime)
+          );
+        }
+        if (resetOffset) bufferOffset = 0;
+        bufferIsPlaying = false;
+      }
+
+      function startBufferPlayback() {
+        const ac = ensureAudioContext();
+        if (!ac || !audioBuffer) return;
+        stopBufferPlayback(false);
+        const src = ac.createBufferSource();
+        src.buffer = audioBuffer;
+        src.connect(analyser);
+        try { analyser.connect(ac.destination); } catch (e) {}
+        bufferSourceNode = src;
+        bufferStartTime = ac.currentTime;
+        bufferIsPlaying = true;
+        src.onended = () => {
+          if (bufferSourceNode === src && bufferIsPlaying) {
+            bufferIsPlaying = false;
+            bufferOffset = 0;
+            btnPlayPause.textContent = 'Play';
+            btnPlayPause.classList.add('active');
+            statusText.textContent = 'FINISHED: ' + fileNameClean;
+          }
+        };
+        try {
+          src.start(0, bufferOffset);
+          btnPlayPause.textContent = 'Pause';
+          btnPlayPause.classList.remove('active');
+          statusText.textContent = 'PLAYING: ' + fileNameClean;
+        } catch (err) {
+          bufferIsPlaying = false;
+          showToast('Could not start audio: ' + (err && err.message ? err.message : 'tap Play to retry'));
+          btnPlayPause.textContent = 'Play';
+          btnPlayPause.classList.add('active');
+        }
+      }
+
+      function getActiveDuration() {
+        if (useBufferFallback && audioBuffer) return audioBuffer.duration;
+        return audioEl.duration || 0;
+      }
+
+      function getActiveCurrentTime() {
+        if (useBufferFallback && audioBuffer) {
+          if (!bufferIsPlaying || !audioCtx) return bufferOffset;
+          return Math.min(audioBuffer.duration, bufferOffset + Math.max(0, audioCtx.currentTime - bufferStartTime));
+        }
+        return audioEl.currentTime || 0;
+      }
+
+      // ===== Local Audio File Playback =====
+      async function loadAudioFile(file) {
+        if (!file) return;
+        showToast('');
+        stopAllAudio();
+        const ac = ensureAudioContext();
+        if (!ac) return;
+
+        fileNameClean = (file.name || 'AUDIO TRACK').replace(/\.[^/.]+$/, '').toUpperCase().slice(0, 20);
+        activeSource = 'file';
+        hudSrc.textContent = 'SRC: FILE';
+        hudTrack.textContent = fileNameClean;
+        statusText.textContent = 'LOADING: ' + fileNameClean;
+        btnPlayPause.textContent = 'Play';
+        btnPlayPause.classList.add('active');
+        updateSourceButtons();
+
+        // Decode via ArrayBuffer first (most reliable on Android Chrome/WebViews and sandboxed previews)
+        try {
+          const arrayBuf = await file.arrayBuffer();
+          const decoded = await ac.decodeAudioData(arrayBuf.slice(0));
+          audioBuffer = decoded;
+          useBufferFallback = true;
+          bufferOffset = 0;
+          timeReadout.textContent = `0:00 / ${formatTime(decoded.duration)}`;
+          seekSlider.value = 0;
+
+          if (ac.state === 'suspended') {
+            try { await ac.resume(); } catch (e) {}
+          }
+          if (ac.state === 'running') {
+            startBufferPlayback();
+          } else {
+            statusText.textContent = 'READY — TAP PLAY';
+            showToast('File loaded! Tap Play to start audio (required by your phone browser).');
+          }
+          return;
+        } catch (decodeErr) {
+          // Fall back to <audio> element for formats/streams decodeAudioData skips
+          useBufferFallback = false;
+          audioBuffer = null;
+        }
+
+        try {
+          if (fileUrl) URL.revokeObjectURL(fileUrl);
+          fileUrl = URL.createObjectURL(file);
+          audioEl.src = fileUrl;
+          audioEl.load();
+
+          if (!fileSourceNode) {
+            fileSourceNode = ac.createMediaElementSource(audioEl);
+          }
+          fileSourceNode.connect(analyser);
+          try { analyser.connect(ac.destination); } catch (e) {}
+
+          if (ac.state === 'suspended') {
+            try { await ac.resume(); } catch (e) {}
+          }
+          await audioEl.play();
+          statusText.textContent = 'PLAYING: ' + fileNameClean;
+          btnPlayPause.textContent = 'Pause';
+          btnPlayPause.classList.remove('active');
+        } catch (playErr) {
+          const msg = playErr && playErr.name === 'NotAllowedError'
+            ? 'File loaded! Tap Play to start playback.'
+            : 'Could not play this file (' + (playErr && playErr.message ? playErr.message : 'unsupported format') + '). Try MP3, WAV, or M4A.';
+          statusText.textContent = 'READY — TAP PLAY';
+          showToast(msg);
+          btnPlayPause.textContent = 'Play';
+          btnPlayPause.classList.add('active');
+        }
+      }
+
+      // ===== DSP Analysis Pipeline =====
+      function processAudio(dt, nowMs) {
+        if (!analyser || activeSource === 'none') {
+          // Decay visuals gently when stopped
+          for (let i = 0; i < NUM_BANDS; i++) {
+            smoothBands[i] *= Math.pow(0.08, dt);
+            peakBands[i] = Math.max(smoothBands[i], peakBands[i] - dt * 0.45);
+          }
+          bassEnvelope *= Math.pow(0.08, dt);
+          midEnvelope *= Math.pow(0.08, dt);
+          highEnvelope *= Math.pow(0.08, dt);
+          beatFlash *= Math.pow(0.02, dt);
+          return;
+        }
+
+        analyser.getByteFrequencyData(freqData);
+        analyser.getByteTimeDomainData(timeData);
+
+        const nyquist = (audioCtx ? audioCtx.sampleRate : 48000) / 2;
+        const binCount = freqData.length;
+        const minFreq = 32;
+        const maxFreq = Math.min(16000, nyquist);
+
+        let bassSum = 0, bassCount = 0;
+        let midSum = 0, midCount = 0;
+        let highSum = 0, highCount = 0;
+
+        // Logarithmic band grouping
+        for (let i = 0; i < NUM_BANDS; i++) {
+          const fLow = minFreq * Math.pow(maxFreq / minFreq, i / NUM_BANDS);
+          const fHigh = minFreq * Math.pow(maxFreq / minFreq, (i + 1) / NUM_BANDS);
+          const binStart = Math.max(0, Math.floor((fLow / nyquist) * binCount));
+          const binEnd = Math.min(binCount - 1, Math.max(binStart, Math.floor((fHigh / nyquist) * binCount)));
+
+          let sum = 0;
+          let maxBin = 0;
+          const count = binEnd - binStart + 1;
+          for (let b = binStart; b <= binEnd; b++) {
+            const v = freqData[b] / 255;
+            sum += v;
+            if (v > maxBin) maxBin = v;
+          }
+          // Blend average + peak for punchy response
+          let energy = (sum / count) * 0.55 + maxBin * 0.45;
+          // Gentle treble tilt so highs match Pioneer EQ visuals
+          const tilt = 0.85 + (i / NUM_BANDS) * 0.42;
+          energy = Math.min(1.0, Math.pow(energy * gain * tilt, 1.15));
+
+          // Fast attack, smooth exponential decay
+          const current = smoothBands[i];
+          if (energy > current) {
+            smoothBands[i] = current + (energy - current) * Math.min(1, dt * 28);
+          } else {
+            smoothBands[i] = current * Math.pow(0.035, dt);
+          }
+
+          // Falling peak-hold marker
+          if (smoothBands[i] >= peakBands[i]) {
+            peakBands[i] = smoothBands[i];
+            peakHoldTimers[i] = 0.28;
+          } else if (peakHoldTimers[i] > 0) {
+            peakHoldTimers[i] -= dt;
+          } else {
+            peakBands[i] = Math.max(smoothBands[i], peakBands[i] - dt * 0.55);
+          }
+
+          if (i < 6) { bassSum += smoothBands[i]; bassCount++; }
+          else if (i < 18) { midSum += smoothBands[i]; midCount++; }
+          else { highSum += smoothBands[i]; highCount++; }
+        }
+
+        const newBass = bassCount ? bassSum / bassCount : 0;
+        const newMid = midCount ? midSum / midCount : 0;
+        const newHigh = highCount ? highSum / highCount : 0;
+
+        // Low-band spectral flux beat detector
+        const flux = newBass - prevBassEnergy;
+        prevBassEnergy = newBass;
+        bassEnvelope = newBass;
+        midEnvelope = newMid;
+        highEnvelope = newHigh;
+
+        const minBeatGapMs = 260;
+        if (flux > 0.085 && newBass > 0.32 && (nowMs - lastBeatTime) > minBeatGapMs) {
+          const interval = nowMs - lastBeatTime;
+          if (lastBeatTime > 0 && interval < 1500) {
+            beatIntervals.push(interval);
+            if (beatIntervals.length > 8) beatIntervals.shift();
+            const avg = beatIntervals.reduce((a, b) => a + b, 0) / beatIntervals.length;
+            estimatedBpm = Math.round(60000 / avg);
+            bpmReadout.textContent = `${estimatedBpm} BPM`;
+          }
+          lastBeatTime = nowMs;
+          beatFlash = 1.0;
+          onBeatHit(newBass);
+        } else {
+          beatFlash *= Math.pow(0.015, dt);
+        }
+
+        beatLed.classList.toggle('pulse', beatFlash > 0.35);
+      }
+
+      function onBeatHit(strength) {
+        // Trigger a dolphin jump on beat
+        const w = offCanvas.width;
+        const idle = dolphins.find(d => !d.active);
+        if (idle) {
+          idle.active = true;
+          idle.t = 0;
+          idle.dur = 0.85 + Math.random() * 0.28;
+          idle.xStart = 28 + Math.random() * (w - 86);
+          idle.height = 24 + strength * 22;
+          idle.size = 0.82 + strength * 0.35;
+          idle.dir = Math.random() > 0.5 ? 1 : -1;
+          spawnSplash(idle.xStart, offCanvas.height - 11, 6);
+        }
+      }
+
+      function spawnSplash(x, y, count) {
+        for (let i = 0; i < count; i++) {
+          droplets.push({
+            x,
+            y,
+            vx: (Math.random() - 0.5) * 44,
+            vy: -16 - Math.random() * 28,
+            life: 0.45 + Math.random() * 0.35
+          });
+        }
+      }
+
+      // ===== Visual Modes (drawn on low-res OEL framebuffer) =====
+      function drawSpectrum(w, h, color) {
+        const topPad = 12;
+        const bottomPad = 10;
+        const usableH = h - topPad - bottomPad;
+        const slotW = (w - 8) / NUM_BANDS;
+        const barW = Math.max(2, Math.floor(slotW - 2));
+        const segH = 2;
+        const segGap = 1;
+        const maxSegs = Math.floor(usableH / (segH + segGap));
+
+        // Subtle baseline
+        octx.fillStyle = 'rgba(255,255,255,0.22)';
+        octx.fillRect(4, h - bottomPad + 1, w - 8, 1);
+
+        for (let i = 0; i < NUM_BANDS; i++) {
+          const x = Math.floor(4 + i * slotW);
+          const segs = Math.round(smoothBands[i] * maxSegs);
+          const peakSeg = Math.round(peakBands[i] * maxSegs);
+
+          for (let s = 0; s < maxSegs; s++) {
+            const y = h - bottomPad - (s + 1) * (segH + segGap);
+            if (s < segs) {
+              octx.globalAlpha = s > maxSegs * 0.78 ? 1.0 : 0.72 + (s / maxSegs) * 0.28;
+              octx.fillStyle = color;
+              octx.fillRect(x, y, barW, segH);
+            } else {
+              // faint unlit OLED segment like classic head unit
+              octx.globalAlpha = 0.09;
+              octx.fillStyle = color;
+              octx.fillRect(x, y, barW, segH);
+            }
+          }
+
+          // Crisp peak hold dot
+          if (peakSeg > 0) {
+            const py = h - bottomPad - peakSeg * (segH + segGap);
+            octx.globalAlpha = 1.0;
+            octx.fillStyle = '#ffffff';
+            octx.fillRect(x, Math.max(topPad, py), barW, 2);
+          }
+        }
+
+        // Bottom stereo VU strip driven by bass & high envelopes
+        const vuW = Math.floor((w - 16) * 0.5);
+        const vuL = Math.floor(vuW * Math.min(1, bassEnvelope * 1.15));
+        const vuR = Math.floor(vuW * Math.min(1, (midEnvelope * 0.7 + highEnvelope * 0.5) * 1.15));
+        octx.globalAlpha = 0.85;
+        octx.fillStyle = color;
+        octx.fillRect(w / 2 - 4 - vuL, h - 5, vuL, 3);
+        octx.fillRect(w / 2 + 4, h - 5, vuR, 3);
+        octx.globalAlpha = 1.0;
+      }
+
+      function drawDolphinShape(cx, cy, angle, scale, color) {
+        octx.save();
+        octx.translate(cx, cy);
+        octx.rotate(angle);
+        octx.scale(scale, scale);
+        octx.fillStyle = color;
+
+        // Crisp stylized Pioneer pixel-silhouette dolphin
+        octx.beginPath();
+        octx.moveTo(12, 0);          // nose tip
+        octx.quadraticCurveTo(6, -6, -2, -5); // forehead & back
+        octx.lineTo(-4, -9);         // dorsal fin tip
+        octx.lineTo(-7, -4);
+        octx.quadraticCurveTo(-11, -3, -15, -1); // tail stock
+        octx.lineTo(-19, -5);        // upper fluke
+        octx.lineTo(-16, 0);
+        octx.lineTo(-19, 5);         // lower fluke
+        octx.lineTo(-15, 2);
+        octx.quadraticCurveTo(-6, 5, 4, 3); // belly
+        octx.lineTo(1, 7);           // pectoral fin
+        octx.lineTo(5, 3);
+        octx.quadraticCurveTo(9, 2, 12, 0);
+        octx.closePath();
+        octx.fill();
+
+        // Eye cutout
+        octx.fillStyle = '#000000';
+        octx.fillRect(6, -2, 1.5, 1.5);
+        octx.restore();
+      }
+
+      function drawDolphins(w, h, dt, color) {
+        wavePhase += dt * (2.2 + bassEnvelope * 6.5);
+
+        // Starry horizon / beat shimmer
+        if (beatFlash > 0.15) {
+          octx.globalAlpha = beatFlash * 0.25;
+          octx.fillStyle = color;
+          octx.fillRect(0, 0, w, h);
+        }
+
+        // Subtle background spectrum skyline far in distance
+        octx.globalAlpha = 0.24;
+        octx.fillStyle = color;
+        const slotW = w / NUM_BANDS;
+        for (let i = 0; i < NUM_BANDS; i++) {
+          const bh = Math.round(smoothBands[i] * 26);
+          octx.fillRect(Math.floor(i * slotW), h - 14 - bh, Math.max(1, Math.floor(slotW - 2)), bh);
+        }
+
+        // Update & draw dolphins leaping on beats
+        octx.globalAlpha = 1.0;
+        for (const d of dolphins) {
+          if (!d.active) continue;
+          d.t += dt / d.dur;
+          if (d.t >= 1) {
+            d.active = false;
+            spawnSplash(d.xStart + d.dir * 52, h - 11, 7);
+            continue;
+          }
+          const span = 52 * d.dir;
+          const x = d.xStart + d.t * span;
+          const yBase = h - 10;
+          const arc = 4 * d.t * (1 - d.t);
+          const y = yBase - arc * d.height;
+          const dy = -4 * (1 - 2 * d.t) * d.height;
+          const angle = Math.atan2(dy, span) + (d.dir < 0 ? 0 : 0);
+          drawDolphinShape(x, y, angle, d.size, color);
+        }
+
+        // Splash droplets
+        for (let i = droplets.length - 1; i >= 0; i--) {
+          const p = droplets[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            droplets.splice(i, 1);
+            continue;
+          }
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += 80 * dt;
+          octx.globalAlpha = Math.min(1, p.life * 2);
+          octx.fillStyle = '#ffffff';
+          octx.fillRect(Math.round(p.x), Math.round(p.y), 2, 2);
+        }
+
+        // Front music-reactive ocean wave
+        octx.globalAlpha = 0.95;
+        octx.strokeStyle = color;
+        octx.lineWidth = 1.5;
+        octx.beginPath();
+        for (let x = 0; x <= w; x += 2) {
+          const wave = Math.sin(x * 0.08 + wavePhase) * (2.5 + bassEnvelope * 5.5);
+          const ripple = Math.sin(x * 0.23 - wavePhase * 1.6) * (midEnvelope * 2.5);
+          const y = h - 10 + wave + ripple;
+          if (x === 0) octx.moveTo(x, y);
+          else octx.lineTo(x, y);
+        }
+        octx.stroke();
+
+        // Water reflection ticks
+        octx.globalAlpha = 0.35;
+        for (let y = h - 6; y < h; y += 2) {
+          for (let x = 0; x < w; x += 6) {
+            if (((x + Math.floor(wavePhase * 4)) % 12) < 5) {
+              octx.fillStyle = color;
+              octx.fillRect(x, y, 3, 1);
+            }
+          }
+        }
+        octx.globalAlpha = 1.0;
+      }
+
+      function drawCityDrive(w, h, dt, color) {
+        const horizon = Math.floor(h * 0.56);
+        roadScroll += dt * (2.2 + bassEnvelope * 7.5 + beatFlash * 3.0);
+
+        // Pulsing horizon sun
+        const sunR = 10 + bassEnvelope * 7 + beatFlash * 3;
+        octx.strokeStyle = color;
+        octx.globalAlpha = 0.85;
+        octx.lineWidth = 1.4;
+        octx.beginPath();
+        octx.arc(w / 2, horizon - 2, sunR, Math.PI, 0);
+        octx.stroke();
+
+        // FFT-driven city skyline on the horizon
+        const numBuildings = 32;
+        const bw = w / numBuildings;
+        for (let i = 0; i < numBuildings; i++) {
+          // mirror from center outward
+          const dist = Math.abs(i - (numBuildings - 1) / 2) / (numBuildings / 2);
+          const bandIdx = Math.min(NUM_BANDS - 1, Math.floor((1 - dist * 0.85) * (NUM_BANDS - 1)));
+          const target = smoothBands[bandIdx] * (0.45 + 0.55 * (1 - dist * 0.5));
+          cityBars[i] += (target - cityBars[i]) * Math.min(1, dt * 14);
+          const bh = Math.max(2, Math.floor(cityBars[i] * (horizon - 10)));
+          octx.globalAlpha = 0.85;
+          octx.fillStyle = color;
+          octx.fillRect(Math.floor(i * bw), horizon - bh, Math.max(2, Math.floor(bw - 1)), bh);
+          // dark window cutouts
+          octx.fillStyle = '#000000';
+          for (let wy = horizon - bh + 2; wy < horizon - 1; wy += 4) {
+            octx.fillRect(Math.floor(i * bw) + 1, wy, 1, 2);
+          }
+        }
+
+        // Horizon line
+        octx.globalAlpha = 1.0;
+        octx.fillStyle = color;
+        octx.fillRect(0, horizon, w, 1);
+
+        // Perspective receding grid lines (highway)
+        const vanishX = w / 2;
+        octx.strokeStyle = color;
+        octx.lineWidth = 1;
+        for (let i = -6; i <= 6; i++) {
+          octx.globalAlpha = Math.abs(i) <= 1 ? 0.95 : 0.48;
+          octx.beginPath();
+          octx.moveTo(vanishX + i * 2, horizon);
+          octx.lineTo(vanishX + i * (w * 0.16), h);
+          octx.stroke();
+        }
+
+        // Horizontal speed bars rushing toward viewer
+        for (let i = 0; i < 7; i++) {
+          const z = ((i / 7) + (roadScroll * 0.25)) % 1;
+          const y = horizon + Math.pow(z, 2.2) * (h - horizon);
+          octx.globalAlpha = 0.35 + z * 0.65;
+          octx.fillStyle = color;
+          octx.fillRect(0, Math.floor(y), w, z > 0.72 ? 2 : 1);
+        }
+        octx.globalAlpha = 1.0;
+      }
+
+      function drawScope(w, h, color) {
+        const midY = h / 2;
+
+        // Subtle center reticle
+        octx.fillStyle = color;
+        octx.globalAlpha = 0.2;
+        for (let x = 0; x < w; x += 6) octx.fillRect(x, midY, 2, 1);
+
+        // Mirrored side frequency accents
+        const sideBars = 8;
+        octx.globalAlpha = 0.42;
+        for (let i = 0; i < sideBars; i++) {
+          const val = smoothBands[i] * (h * 0.42);
+          octx.fillRect(4 + i * 4, midY - val, 2, val * 2);
+          octx.fillRect(w - 6 - i * 4, midY - val, 2, val * 2);
+        }
+
+        // Live time-domain oscilloscope waveform
+        octx.globalAlpha = 1.0;
+        octx.strokeStyle = color;
+        octx.lineWidth = 1.8;
+        octx.beginPath();
+        const len = timeData ? timeData.length : 0;
+        if (len > 0 && activeSource !== 'none') {
+          const step = Math.max(1, Math.floor(len / w));
+          for (let x = 0; x < w; x++) {
+            const sample = (timeData[Math.min(len - 1, x * step)] - 128) / 128;
+            const y = midY + sample * (h * 0.44) * Math.min(2.2, gain);
+            if (x === 0) octx.moveTo(x, y);
+            else octx.lineTo(x, y);
+          }
+        } else {
+          octx.moveTo(0, midY);
+          octx.lineTo(w, midY);
+        }
+        octx.stroke();
+
+        // Beat flash ring at center
+        if (beatFlash > 0.15) {
+          octx.globalAlpha = beatFlash * 0.6;
+          octx.strokeStyle = '#ffffff';
+          octx.lineWidth = 1;
+          octx.beginPath();
+          octx.arc(w / 2, midY, 6 + (1 - beatFlash) * 26, 0, Math.PI * 2);
+          octx.stroke();
+        }
+        octx.globalAlpha = 1.0;
+      }
+
+      // ===== Blit Offscreen OEL Buffer to Screen with Dot-Matrix Mask & Glow =====
+      function renderFrame(dt, nowMs) {
+        processAudio(dt, nowMs);
+
+        const ow = offCanvas.width;
+        const oh = offCanvas.height;
+        const theme = THEMES[currentThemeKey];
+
+        // Clear retro buffer to pure AMOLED black
+        octx.fillStyle = '#000000';
+        octx.fillRect(0, 0, ow, oh);
+
+        if (currentMode === 'spectrum') drawSpectrum(ow, oh, theme.main);
+        else if (currentMode === 'dolphins') drawDolphins(ow, oh, dt, theme.main);
+        else if (currentMode === 'city') drawCityDrive(ow, oh, dt, theme.main);
+        else if (currentMode === 'scope') drawScope(ow, oh, theme.main);
+
+        // Draw to display canvas with phosphor bloom
+        const cw = canvas.width;
+        const ch = canvas.height;
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, cw, ch);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        // Soft OLED glow pass
+        ctx.shadowColor = theme.glow;
+        ctx.shadowBlur = Math.max(8, cw * 0.014);
+        ctx.drawImage(offCanvas, 0, 0, cw, ch);
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 0.85;
+        ctx.drawImage(offCanvas, 0, 0, cw, ch);
+        ctx.restore();
+
+        // Crisp dot-matrix pixel grid overlay
+        if (dotGridEnabled) {
+          const cellW = cw / ow;
+          const cellH = ch / oh;
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+          if (cellW >= 2.2) {
+            for (let x = 0; x < cw; x += cellW) {
+              ctx.fillRect(Math.floor(x), 0, 1, ch);
+            }
+          }
+          if (cellH >= 2.2) {
+            for (let y = 0; y < ch; y += cellH) {
+              ctx.fillRect(0, Math.floor(y), cw, 1);
+            }
+          }
+        }
+      }
+
+      // ===== Main Loop =====
+      let lastTs = performance.now();
+      let rafId = null;
+      function loop(ts) {
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+        lastTs = ts;
+        renderFrame(dt, ts);
+        if (activeSource === 'file' && useBufferFallback && audioBuffer && !isSeeking) {
+          const cur = getActiveCurrentTime();
+          const dur = audioBuffer.duration || 1;
+          seekSlider.value = (cur / dur) * 100;
+          timeReadout.textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
+        }
+        rafId = requestAnimationFrame(loop);
+      }
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(loop);
+
+      // ===== Event Wiring =====
+      btnDemo.addEventListener('click', startDemoSynth);
+      btnMic.addEventListener('click', startMic);
+      btnStop.addEventListener('click', stopAllAudio);
+
+      document.getElementById('fileLabel').addEventListener('click', () => {
+        ensureAudioContext();
+      });
+
+      audioFileInput.addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) loadAudioFile(f);
+        audioFileInput.value = '';
+      });
+
+      btnPlayPause.addEventListener('click', async () => {
+        if (activeSource !== 'file') return;
+        showToast('');
+        const ac = ensureAudioContext();
+        if (ac && ac.state === 'suspended') {
+          try { await ac.resume(); } catch (e) {}
+        }
+
+        if (useBufferFallback && audioBuffer) {
+          if (bufferIsPlaying) {
+            stopBufferPlayback(false);
+            btnPlayPause.textContent = 'Play';
+            btnPlayPause.classList.add('active');
+            statusText.textContent = 'PAUSED: ' + fileNameClean;
+          } else {
+            startBufferPlayback();
+          }
+          return;
+        }
+
+        if (audioEl.paused) {
+          try {
+            await audioEl.play();
+            btnPlayPause.textContent = 'Pause';
+            btnPlayPause.classList.remove('active');
+            statusText.textContent = 'PLAYING: ' + fileNameClean;
+          } catch (err) {
+            showToast('Unable to play audio: ' + (err && err.message ? err.message : 'unsupported format'));
+          }
+        } else {
+          audioEl.pause();
+          btnPlayPause.textContent = 'Play';
+          btnPlayPause.classList.add('active');
+          statusText.textContent = 'PAUSED: ' + fileNameClean;
+        }
+      });
+
+      audioEl.addEventListener('error', () => {
+        if (activeSource === 'file' && !useBufferFallback) {
+          showToast('Your browser could not decode this file format. Try an MP3, WAV, OGG, or M4A file.');
+          btnPlayPause.textContent = 'Play';
+        }
+      });
+
+      audioEl.addEventListener('timeupdate', () => {
+        if (useBufferFallback || isSeeking || !audioEl.duration) return;
+        seekSlider.value = (audioEl.currentTime / audioEl.duration) * 100;
+        timeReadout.textContent = `${formatTime(audioEl.currentTime)} / ${formatTime(audioEl.duration)}`;
+      });
+
+      audioEl.addEventListener('ended', () => {
+        if (useBufferFallback) return;
+        btnPlayPause.textContent = 'Play';
+        btnPlayPause.classList.add('active');
+      });
+
+      seekSlider.addEventListener('input', () => {
+        isSeeking = true;
+        const dur = getActiveDuration();
+        if (dur > 0) {
+          const target = (parseFloat(seekSlider.value) / 100) * dur;
+          timeReadout.textContent = `${formatTime(target)} / ${formatTime(dur)}`;
+        }
+      });
+
+      seekSlider.addEventListener('change', () => {
+        const dur = getActiveDuration();
+        if (dur > 0) {
+          const target = (parseFloat(seekSlider.value) / 100) * dur;
+          if (useBufferFallback && audioBuffer) {
+            const wasPlaying = bufferIsPlaying;
+            stopBufferPlayback(false);
+            bufferOffset = target;
+            if (wasPlaying) startBufferPlayback();
+          } else {
+            audioEl.currentTime = target;
+          }
+        }
+        isSeeking = false;
+      });
+
+      gainSlider.addEventListener('input', (e) => {
+        gain = parseFloat(e.target.value);
+      });
+
+      btnDotGrid.addEventListener('click', () => {
+        dotGridEnabled = !dotGridEnabled;
+        btnDotGrid.classList.toggle('outline-active', dotGridEnabled);
+      });
+
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentMode = btn.dataset.mode;
+          hudMode.textContent = `MODE: ${currentMode.toUpperCase()}`;
+          document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      document.querySelectorAll('.swatch').forEach(btn => {
+        btn.addEventListener('click', () => setTheme(btn.dataset.theme));
+      });
+
+      btnFullscreen.addEventListener('click', async () => {
+        const isFs = deck.classList.toggle('is-fullscreen');
+        btnFullscreen.textContent = isFs ? 'Exit' : 'Full';
+        try {
+          if (isFs && document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen();
+          } else if (!isFs && document.fullscreenElement && document.exitFullscreen) {
+            await document.exitFullscreen();
+          }
+        } catch (e) {}
+        setTimeout(resizeCanvas, 60);
+      });
+
+      document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement && deck.classList.contains('is-fullscreen')) {
+          deck.classList.remove('is-fullscreen');
+          btnFullscreen.textContent = 'Full';
+          setTimeout(resizeCanvas, 60);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
